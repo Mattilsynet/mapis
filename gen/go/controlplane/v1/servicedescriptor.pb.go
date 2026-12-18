@@ -17,6 +17,52 @@ import (
 	strconv "strconv"
 )
 
+type RoutingMode int32
+
+const (
+	RoutingMode_ROUTING_MODE_UNSPECIFIED RoutingMode = 0
+	// ROUTING_MODE_CQRS_TWO_TIER: the service owns a CQRS tier. The tier-1 router
+	// publishes to command.<sys>.cqrs / query.<sys>.cqrs; the service's own CQRS
+	// host authorizes and republishes to command.<sys>.<kind>.
+	RoutingMode_ROUTING_MODE_CQRS_TWO_TIER RoutingMode = 1
+	// ROUTING_MODE_DIRECT_SERVICE: the tier-1 router publishes directly to the
+	// service-wide subject command.<sys> / query.<sys> (no kind suffix).
+	RoutingMode_ROUTING_MODE_DIRECT_SERVICE RoutingMode = 2
+	// ROUTING_MODE_DIRECT_KIND: the tier-1 router publishes directly to the
+	// per-kind subject command.<sys>.<kind> / query.<sys>.<kind>.
+	RoutingMode_ROUTING_MODE_DIRECT_KIND RoutingMode = 3
+)
+
+// Enum value maps for RoutingMode.
+var (
+	RoutingMode_name = map[int32]string{
+		0: "ROUTING_MODE_UNSPECIFIED",
+		1: "ROUTING_MODE_CQRS_TWO_TIER",
+		2: "ROUTING_MODE_DIRECT_SERVICE",
+		3: "ROUTING_MODE_DIRECT_KIND",
+	}
+	RoutingMode_value = map[string]int32{
+		"ROUTING_MODE_UNSPECIFIED":    0,
+		"ROUTING_MODE_CQRS_TWO_TIER":  1,
+		"ROUTING_MODE_DIRECT_SERVICE": 2,
+		"ROUTING_MODE_DIRECT_KIND":    3,
+	}
+)
+
+func (x RoutingMode) Enum() *RoutingMode {
+	p := new(RoutingMode)
+	*p = x
+	return p
+}
+
+func (x RoutingMode) String() string {
+	name, valid := RoutingMode_name[int32(x)]
+	if valid {
+		return name
+	}
+	return strconv.Itoa(int(x))
+}
+
 type ServiceVisibility int32
 
 const (
@@ -261,8 +307,12 @@ type ServiceDescriptorSpec struct {
 	// service_activation_mode declares whether this service is always enabled or
 	// project-selectable.
 	// UNSPECIFIED defaults to BUILTIN_ALWAYS_ON for backward compatibility.
-	ServiceActivationMode ServiceActivationMode     `protobuf:"varint,5,opt,name=service_activation_mode,json=serviceActivationMode,proto3" json:"serviceActivationMode,omitempty"`
-	ResourceKinds         []*ResourceKindDescriptor `protobuf:"bytes,10,rep,name=resource_kinds,json=resourceKinds,proto3" json:"resourceKinds,omitempty"`
+	ServiceActivationMode ServiceActivationMode `protobuf:"varint,5,opt,name=service_activation_mode,json=serviceActivationMode,proto3" json:"serviceActivationMode,omitempty"`
+	// sidebar_parent declares where this service appears in the platform sidebar.
+	// "root" (or absent) places it as a top-level entry; any other value names the
+	// parent service short name this service nests under (e.g. "compute").
+	SidebarParent string                    `protobuf:"bytes,6,opt,name=sidebar_parent,json=sidebarParent,proto3" json:"sidebarParent,omitempty"`
+	ResourceKinds []*ResourceKindDescriptor `protobuf:"bytes,10,rep,name=resource_kinds,json=resourceKinds,proto3" json:"resourceKinds,omitempty"`
 	// declared_permissions embeds IAM permission declarations for this service.
 	//
 	// Input contract:
@@ -303,6 +353,12 @@ type ServiceDescriptorSpec struct {
 	// provenance describes where this descriptor came from and whether it is a
 	// virtual/generated platform descriptor.
 	Provenance *ServiceDescriptorProvenance `protobuf:"bytes,50,opt,name=provenance,proto3" json:"provenance,omitempty"`
+	// routing_mode declares how the tier-1 CQRS router derives the NATS subject
+	// it publishes commands/queries to for this service. The route string is
+	// never declared here; the router infers it from the subsystem name and this
+	// mode (see mapv2-cqrs routing.go). This is a property of the service's
+	// architecture (whether it owns a CQRS tier), not the route itself.
+	RoutingMode RoutingMode `protobuf:"varint,62,opt,name=routing_mode,json=routingMode,proto3" json:"routingMode,omitempty"`
 }
 
 func (x *ServiceDescriptorSpec) Reset() {
@@ -344,6 +400,13 @@ func (x *ServiceDescriptorSpec) GetServiceActivationMode() ServiceActivationMode
 		return x.ServiceActivationMode
 	}
 	return ServiceActivationMode_SERVICE_ACTIVATION_MODE_UNSPECIFIED
+}
+
+func (x *ServiceDescriptorSpec) GetSidebarParent() string {
+	if x != nil {
+		return x.SidebarParent
+	}
+	return ""
 }
 
 func (x *ServiceDescriptorSpec) GetResourceKinds() []*ResourceKindDescriptor {
@@ -407,6 +470,13 @@ func (x *ServiceDescriptorSpec) GetProvenance() *ServiceDescriptorProvenance {
 		return x.Provenance
 	}
 	return nil
+}
+
+func (x *ServiceDescriptorSpec) GetRoutingMode() RoutingMode {
+	if x != nil {
+		return x.RoutingMode
+	}
+	return RoutingMode_ROUTING_MODE_UNSPECIFIED
 }
 
 type ServiceDescriptorProvenance struct {
@@ -764,8 +834,10 @@ func (m *ServiceDescriptorSpec) CloneVT() *ServiceDescriptorSpec {
 	r.Description = m.Description
 	r.ServiceVisibility = m.ServiceVisibility
 	r.ServiceActivationMode = m.ServiceActivationMode
+	r.SidebarParent = m.SidebarParent
 	r.Mode = m.Mode
 	r.Provenance = m.Provenance.CloneVT()
+	r.RoutingMode = m.RoutingMode
 	if rhs := m.ResourceKinds; rhs != nil {
 		r.ResourceKinds = make([]*ResourceKindDescriptor, len(rhs))
 		for k, v := range rhs {
@@ -1027,6 +1099,9 @@ func (this *ServiceDescriptorSpec) EqualVT(that *ServiceDescriptorSpec) bool {
 	if this.ServiceActivationMode != that.ServiceActivationMode {
 		return false
 	}
+	if this.SidebarParent != that.SidebarParent {
+		return false
+	}
 	if len(this.ResourceKinds) != len(that.ResourceKinds) {
 		return false
 	}
@@ -1142,6 +1217,9 @@ func (this *ServiceDescriptorSpec) EqualVT(that *ServiceDescriptorSpec) bool {
 		return false
 	}
 	if !this.Provenance.EqualVT(that.Provenance) {
+		return false
+	}
+	if this.RoutingMode != that.RoutingMode {
 		return false
 	}
 	return string(this.unknownFields) == string(that.unknownFields)
@@ -1431,6 +1509,46 @@ func (this *ServiceDescriptorList) EqualMessageVT(thatMsg any) bool {
 		return false
 	}
 	return this.EqualVT(that)
+}
+
+// MarshalProtoJSON marshals the RoutingMode to JSON.
+func (x RoutingMode) MarshalProtoJSON(s *json.MarshalState) {
+	s.WriteEnum(int32(x), RoutingMode_name)
+}
+
+// MarshalText marshals the RoutingMode to text.
+func (x RoutingMode) MarshalText() ([]byte, error) {
+	return []byte(json.GetEnumString(int32(x), RoutingMode_name)), nil
+}
+
+// MarshalJSON marshals the RoutingMode to JSON.
+func (x RoutingMode) MarshalJSON() ([]byte, error) {
+	return json.DefaultMarshalerConfig.Marshal(x)
+}
+
+// UnmarshalProtoJSON unmarshals the RoutingMode from JSON.
+func (x *RoutingMode) UnmarshalProtoJSON(s *json.UnmarshalState) {
+	v := s.ReadEnum(RoutingMode_value)
+	if err := s.Err(); err != nil {
+		s.SetErrorf("could not read RoutingMode enum: %v", err)
+		return
+	}
+	*x = RoutingMode(v)
+}
+
+// UnmarshalText unmarshals the RoutingMode from text.
+func (x *RoutingMode) UnmarshalText(b []byte) error {
+	i, err := json.ParseEnumString(string(b), RoutingMode_value)
+	if err != nil {
+		return err
+	}
+	*x = RoutingMode(i)
+	return nil
+}
+
+// UnmarshalJSON unmarshals the RoutingMode from JSON.
+func (x *RoutingMode) UnmarshalJSON(b []byte) error {
+	return json.DefaultUnmarshalerConfig.Unmarshal(b, x)
 }
 
 // MarshalProtoJSON marshals the ServiceVisibility to JSON.
@@ -1748,6 +1866,11 @@ func (x *ServiceDescriptorSpec) MarshalProtoJSON(s *json.MarshalState) {
 		s.WriteObjectField("serviceActivationMode")
 		x.ServiceActivationMode.MarshalProtoJSON(s)
 	}
+	if x.SidebarParent != "" || s.HasField("sidebarParent") {
+		s.WriteMoreIf(&wroteField)
+		s.WriteObjectField("sidebarParent")
+		s.WriteString(x.SidebarParent)
+	}
 	if len(x.ResourceKinds) > 0 || s.HasField("resourceKinds") {
 		s.WriteMoreIf(&wroteField)
 		s.WriteObjectField("resourceKinds")
@@ -1829,6 +1952,11 @@ func (x *ServiceDescriptorSpec) MarshalProtoJSON(s *json.MarshalState) {
 		s.WriteObjectField("provenance")
 		x.Provenance.MarshalProtoJSON(s.WithField("provenance"))
 	}
+	if x.RoutingMode != 0 || s.HasField("routingMode") {
+		s.WriteMoreIf(&wroteField)
+		s.WriteObjectField("routingMode")
+		x.RoutingMode.MarshalProtoJSON(s)
+	}
 	s.WriteObjectEnd()
 }
 
@@ -1861,6 +1989,9 @@ func (x *ServiceDescriptorSpec) UnmarshalProtoJSON(s *json.UnmarshalState) {
 		case "service_activation_mode", "serviceActivationMode":
 			s.AddField("service_activation_mode")
 			x.ServiceActivationMode.UnmarshalProtoJSON(s)
+		case "sidebar_parent", "sidebarParent":
+			s.AddField("sidebar_parent")
+			x.SidebarParent = s.ReadString()
 		case "resource_kinds", "resourceKinds":
 			s.AddField("resource_kinds")
 			if s.ReadNil() {
@@ -1986,6 +2117,9 @@ func (x *ServiceDescriptorSpec) UnmarshalProtoJSON(s *json.UnmarshalState) {
 			}
 			x.Provenance = &ServiceDescriptorProvenance{}
 			x.Provenance.UnmarshalProtoJSON(s.WithField("provenance", true))
+		case "routing_mode", "routingMode":
+			s.AddField("routing_mode")
+			x.RoutingMode.UnmarshalProtoJSON(s)
 		}
 	})
 }
@@ -2658,6 +2792,13 @@ func (m *ServiceDescriptorSpec) MarshalToSizedBufferVT(dAtA []byte) (int, error)
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
 	}
+	if m.RoutingMode != 0 {
+		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(m.RoutingMode))
+		i--
+		dAtA[i] = 0x3
+		i--
+		dAtA[i] = 0xf0
+	}
 	if m.Provenance != nil {
 		size, err := m.Provenance.MarshalToSizedBufferVT(dAtA[:i])
 		if err != nil {
@@ -2769,6 +2910,13 @@ func (m *ServiceDescriptorSpec) MarshalToSizedBufferVT(dAtA []byte) (int, error)
 			i--
 			dAtA[i] = 0x52
 		}
+	}
+	if len(m.SidebarParent) > 0 {
+		i -= len(m.SidebarParent)
+		copy(dAtA[i:], m.SidebarParent)
+		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(len(m.SidebarParent)))
+		i--
+		dAtA[i] = 0x32
 	}
 	if m.ServiceActivationMode != 0 {
 		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(m.ServiceActivationMode))
@@ -3327,6 +3475,10 @@ func (m *ServiceDescriptorSpec) SizeVT() (n int) {
 	if m.ServiceActivationMode != 0 {
 		n += 1 + protobuf_go_lite.SizeOfVarint(uint64(m.ServiceActivationMode))
 	}
+	l = len(m.SidebarParent)
+	if l > 0 {
+		n += 1 + l + protobuf_go_lite.SizeOfVarint(uint64(l))
+	}
 	if len(m.ResourceKinds) > 0 {
 		for _, e := range m.ResourceKinds {
 			l = e.SizeVT()
@@ -3375,6 +3527,9 @@ func (m *ServiceDescriptorSpec) SizeVT() (n int) {
 	if m.Provenance != nil {
 		l = m.Provenance.SizeVT()
 		n += 2 + l + protobuf_go_lite.SizeOfVarint(uint64(l))
+	}
+	if m.RoutingMode != 0 {
+		n += 2 + protobuf_go_lite.SizeOfVarint(uint64(m.RoutingMode))
 	}
 	n += len(m.unknownFields)
 	return n
@@ -3845,6 +4000,28 @@ func (m *ServiceDescriptorSpec) UnmarshalVT(dAtA []byte) error {
 			if err != nil {
 				return err
 			}
+		case 6:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field SidebarParent", wireType)
+			}
+			var stringLen uint64
+			stringLen, iNdEx, err = protobuf_go_lite.DecodeVarint(dAtA, iNdEx)
+			if err != nil {
+				return err
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return protobuf_go_lite.ErrInvalidLength
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return protobuf_go_lite.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.SidebarParent = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
 		case 10:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field ResourceKinds", wireType)
@@ -4062,6 +4239,17 @@ func (m *ServiceDescriptorSpec) UnmarshalVT(dAtA []byte) error {
 				return err
 			}
 			iNdEx = postIndex
+		case 62:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field RoutingMode", wireType)
+			}
+			m.RoutingMode = 0
+			var _v uint64
+			_v, iNdEx, err = protobuf_go_lite.DecodeVarint(dAtA, iNdEx)
+			m.RoutingMode = RoutingMode(_v)
+			if err != nil {
+				return err
+			}
 		default:
 			iNdEx = preIndex
 			skippy, err := protobuf_go_lite.Skip(dAtA[iNdEx:])

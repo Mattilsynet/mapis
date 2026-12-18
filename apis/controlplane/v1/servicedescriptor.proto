@@ -43,6 +43,13 @@ message ServiceDescriptorSpec {
   // UNSPECIFIED defaults to BUILTIN_ALWAYS_ON for backward compatibility.
   ServiceActivationMode service_activation_mode = 5 [(buf.validate.field).enum.defined_only = true];
 
+  // sidebar_parent declares where this service appears in the platform sidebar.
+  // "root" (or absent) places it as a top-level entry; any other value names the
+  // parent service short name this service nests under (e.g. "compute").
+  string sidebar_parent = 6 [(buf.validate.field).string = {
+    pattern: "^[a-z][a-z0-9-]*$"
+  }];
+
   repeated ResourceKindDescriptor resource_kinds = 10;
 
   // declared_permissions embeds IAM permission declarations for this service.
@@ -95,6 +102,27 @@ message ServiceDescriptorSpec {
   // provenance describes where this descriptor came from and whether it is a
   // virtual/generated platform descriptor.
   ServiceDescriptorProvenance provenance = 50;
+
+  // routing_mode declares how the tier-1 CQRS router derives the NATS subject
+  // it publishes commands/queries to for this service. The route string is
+  // never declared here; the router infers it from the subsystem name and this
+  // mode (see mapv2-cqrs routing.go). This is a property of the service's
+  // architecture (whether it owns a CQRS tier), not the route itself.
+  RoutingMode routing_mode = 62 [(buf.validate.field).enum.defined_only = true];
+}
+
+enum RoutingMode {
+  ROUTING_MODE_UNSPECIFIED = 0;
+  // ROUTING_MODE_CQRS_TWO_TIER: the service owns a CQRS tier. The tier-1 router
+  // publishes to command.<sys>.cqrs / query.<sys>.cqrs; the service's own CQRS
+  // host authorizes and republishes to command.<sys>.<kind>.
+  ROUTING_MODE_CQRS_TWO_TIER = 1;
+  // ROUTING_MODE_DIRECT_SERVICE: the tier-1 router publishes directly to the
+  // service-wide subject command.<sys> / query.<sys> (no kind suffix).
+  ROUTING_MODE_DIRECT_SERVICE = 2;
+  // ROUTING_MODE_DIRECT_KIND: the tier-1 router publishes directly to the
+  // per-kind subject command.<sys>.<kind> / query.<sys>.<kind>.
+  ROUTING_MODE_DIRECT_KIND = 3;
 }
 
 enum ServiceVisibility {
