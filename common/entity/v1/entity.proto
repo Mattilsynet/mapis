@@ -1,0 +1,18 @@
+syntax = "proto3";
+
+package entity.v1;
+
+option go_package = "github.com/Mattilsynet/mapis/gen/go/entity/v1;entityv1";
+
+// Entity is a generic key/value representation of a subsystem entity body. The
+// sandbox GUI packs form fields into it and the domain maps them onto its typed
+// entity. It is deliberately map-free (a repeated Field list) so it is
+// TinyGo-friendly.
+message Entity {
+  repeated Field fields = 1;
+}
+
+message Field {
+  string key = 1;
+  string value = 2;
+}
